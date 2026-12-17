@@ -1,0 +1,161 @@
+<!doctype html>
+<html lang="ja"><head><meta charset="utf-8"><title>校内放送 連絡板</title>
+<style>
+:root{color-scheme:light;--navy:#183348;--teal:#086860;--ink:#1c3344;--muted:#4d6678;--line:#ccdce5;--paper:#fff;--canvas:#eff5f8}
+*{box-sizing:border-box}body{margin:0;background:var(--canvas);color:var(--ink);font:16px/1.6 system-ui,"Noto Sans JP",sans-serif}
+[hidden]{display:none!important}button,input,textarea,select{font:inherit}button{cursor:pointer}button:disabled{opacity:.65;cursor:default}
+:focus-visible{outline:3px solid #0a897a;outline-offset:3px}
+.wrap{width:min(1120px,100%);margin:auto;padding:0 clamp(12px,4vw,36px)}
+header{background:var(--navy);color:white;border-bottom:4px solid #3caaa0;padding:20px 0}
+header .wrap{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap}
+h1,h2{line-height:1.35;margin:0}h1{font-size:clamp(1.4rem,4vw,2rem)}h2{font-size:1.28rem}
+.brand{display:flex;align-items:center;gap:11px}.brand svg{width:34px;height:34px;border-radius:8px;padding:6px;background:#285168;color:#cdece9}
+.role{color:#dbf3f0;border:1px solid #6b979c;border-radius:18px;padding:3px 10px;font-size:.82rem}
+main{padding-block:20px 36px!important}
+.bar{display:flex;align-items:end;justify-content:space-between;gap:12px;flex-wrap:wrap;margin-bottom:16px}
+.date-controls,.tabs,.buttons{display:flex;gap:6px;align-items:center;flex-wrap:wrap}
+label{font-weight:650}.date-controls label{white-space:nowrap}input[type=date]{min-height:42px;width:147px}
+button{min-height:42px;border:1px solid #98b0c0;border-radius:8px;padding:6px 12px;background:white;color:var(--navy);font-weight:650}
+button:hover{background:#e8f3f3}.primary{background:var(--teal);border-color:var(--teal);color:#fff}.primary:hover{background:#06554e}
+.tabs button[aria-pressed=true]{background:#d8edeb;color:#064f49;border-color:#72a69c}
+.panel{background:var(--paper);border:1px solid var(--line);border-radius:13px;padding:clamp(14px,3vw,30px);min-width:0}
+.lead{margin:.4rem 0 1rem;color:var(--muted)}.hint{color:var(--muted);font-size:.86rem}
+#inputForm{display:grid;gap:14px}.field{display:grid;gap:5px}.row{display:grid;grid-template-columns:1fr 1fr;gap:14px}
+input,textarea,select{background:#fff;color:var(--ink);border:1px solid #95adbd;border-radius:7px;padding:7px 9px;min-width:0}
+select{min-height:43px}textarea{width:100%;resize:vertical}
+.controls{display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap}
+#progress{min-height:1.6em;margin:.35rem 0;color:var(--muted)}
+#progress.error{color:#8c3028;background:#fff1ef;border-radius:8px;padding:8px 12px}
+.read-head{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap}
+.read-head h2{font-size:1.36rem}.paper{padding:clamp(12px,4vw,28px);border-left:4px solid var(--teal);background:#f5faf9;margin:14px 0}
+.paper p{font-size:clamp(1.22rem,3vw,1.63rem);line-height:1.75;white-space:pre-wrap;overflow-wrap:anywhere;margin:.15em 0 .65em}
+.paper p:last-child{margin-bottom:0}.wait{background:#fff4d7;color:#634817;padding:12px 14px;border-radius:7px;margin:14px 0}
+#readPanel.large .paper p{font-size:clamp(1.5rem,4vw,2.5rem)}.compact{margin:0}
+@media(max-width:550px){.row{grid-template-columns:1fr}.bar{align-items:start}.bar,.date-controls{gap:7px}button{padding-inline:9px}}
+@media print{body{background:white}.bar,#progress,.buttons,#writePanel{display:none!important}.panel{border:0;padding:0}header{background:white;color:black;border-bottom:1px solid #aaa}.role{display:none}}
+</style>
+</head><body>
+<header><div class="wrap">
+  <div class="brand"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><rect x="9" y="2" width="6" height="13" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v4m-4 0h8"/></svg><h1>校内放送 連絡板</h1></div>
+  <span id="role" class="role" hidden></span>
+</div></header>
+<main class="wrap">
+  <div id="workspace" hidden>
+    <div class="bar">
+      <nav class="tabs" aria-label="画面切り替え"><button id="readTab" type="button" hidden>放送原稿</button><button id="writeTab" type="button" hidden>情報入力</button></nav>
+      <div class="date-controls"><label for="date">対象日</label><input type="date" id="date" required><button type="button" id="today">今日</button><button type="button" id="reload">最新に更新</button></div>
+    </div>
+    <section id="writePanel" class="panel" hidden>
+      <h2>生徒会｜情報入力</h2>
+      <p class="lead">給食とボール貸し出しを登録します。未入力のまま保存した項目は、原稿では「入力待ち」になります。</p>
+      <form id="inputForm">
+        <div class="row">
+          <label class="field">給食<select id="lunch"><option value="">未入力</option><option value="menu">給食あり・献立を入力</option><option value="none">給食なし</option></select></label>
+          <label class="field">昼休みのボール貸し出し<select id="balls"><option value="">未入力</option><option value="yes">あり</option><option value="no">なし</option></select></label>
+        </div>
+        <label class="field" id="menuBox">献立（１品ずつ改行）<textarea id="menu" rows="4" maxlength="400" placeholder="麦ごはん&#10;牛乳&#10;カレー"></textarea></label>
+        <label class="field">その他の連絡（任意）<textarea id="notice" rows="4" maxlength="1000" placeholder="委員会や行事の連絡など、そのまま読める文で入力"></textarea><span class="hint">氏名や個人的な事情など、校内放送に適さない情報は入れないでください。</span></label>
+        <div class="controls"><span id="inputState" class="hint"></span><button id="save" type="submit" class="primary">この日の情報を保存</button></div>
+      </form>
+    </section>
+    <section id="readPanel" class="panel" hidden>
+      <div class="read-head"><h2 id="readHeading">放送部｜放送原稿</h2><div class="buttons"><button type="button" id="large" aria-pressed="false">文字を大きく</button><button type="button" id="copy">原稿をコピー</button></div></div>
+      <p id="readDate" class="lead"></p>
+      <p id="waiting" class="wait" hidden></p>
+      <p id="noticeLabel" class="hint compact" hidden>以下は別に登録された連絡です。給食・貸し出しの原稿はまだ確定していません。</p>
+      <div id="paper" class="paper" hidden></div>
+    </section>
+  </div>
+  <p id="progress" role="status" aria-live="polite">読み込み中…</p>
+  <button type="button" id="retry" hidden>再試行</button>
+</main>
+<script>
+'use strict';
+const E=id=>document.getElementById(id);
+let data=null,view='',busy=false,dirty=false,readText='';
+function message(text,error=false){E('progress').textContent=text;E('progress').classList.toggle('error',error);}
+function validDate(){return E('date').value&&E('date').checkValidity();}
+function locking(flag){
+  busy=flag;
+  for(const id of ['date','today','reload','retry','lunch','balls','menu','notice','save','readTab','writeTab','copy'])E(id).disabled=flag;
+  if(!flag)E('copy').disabled=!readText;
+}
+function jpDate(x){
+  const [y,m,d]=String(x).split('-').map(Number);
+  const w='日月火水木金土'[new Date(Date.UTC(y,m-1,d)).getUTCDay()];
+  return w?y+'年'+m+'月'+d+'日（'+w+'）':'';
+}
+function menuVisibility(){E('menuBox').hidden=E('lunch').value==='none';}
+function display(){
+  E('role').textContent=data.role;E('role').hidden=false;
+  E('workspace').hidden=false;E('date').value=data.date;
+  E('readTab').hidden=!data.canRead;E('writeTab').hidden=!data.canWrite;
+  if(!view||view==='read'&&!data.canRead||view==='write'&&!data.canWrite)view=data.canRead?'read':'write';
+  E('readTab').setAttribute('aria-pressed',String(view==='read'));E('writeTab').setAttribute('aria-pressed',String(view==='write'));
+  E('writePanel').hidden=view!=='write';E('readPanel').hidden=view!=='read';
+  if(data.record&&!dirty){
+    for(const id of ['lunch','balls','menu','notice'])E(id).value=data.record[id]||'';
+    menuVisibility();
+  }
+  E('inputState').textContent=dirty?'まだ保存していません。':data.updated?'最終更新：'+data.updated:'この日の登録はまだありません。';
+  if(data.script){
+    const s=data.script,lines=s.ready?s.lines:s.noticeLines;
+    E('readDate').textContent=jpDate(data.date)+(data.date===data.today?'｜今日':'')+(data.updated?'　最終更新 '+data.updated:'');
+    E('waiting').hidden=s.ready;
+    E('waiting').textContent=s.ready?'':s.missing.join('・')+'：生徒会の入力待ちです。';
+    E('noticeLabel').hidden=s.ready||!lines.length;
+    E('noticeLabel').textContent='別に登録された連絡です。給食・貸し出しの原稿はまだそろっていません。';
+    E('paper').replaceChildren(...lines.map(line=>{const p=document.createElement('p');p.textContent=line;return p;}));
+    E('paper').hidden=!lines.length;
+    readText=lines.join('\n\n');E('copy').disabled=busy||!readText;
+  }
+}
+function receive(d,mode){
+  locking(false);
+  if(!d?.ok){
+    if(d?.denied){data=null;dirty=false;readText='';E('paper').replaceChildren();for(const id of ['lunch','menu','balls','notice'])E(id).value='';}
+    if(data){E('date').value=data.date;}else{E('workspace').hidden=true;E('role').hidden=true;}
+    E('retry').hidden=!!data;
+    message(d?.error||'通信できませんでした。もう一度お試しください。',true);return;
+  }
+  data=d;dirty=false;E('retry').hidden=true;display();
+  message(mode==='save'?'保存しました。放送部は「最新に更新」で確認できます。':'');
+}
+function rpc(method,payload,done){
+  try{google.script.run.withSuccessHandler(done).withFailureHandler(()=>done(null))[method](payload);}
+  catch(error){done(null);}
+}
+function load(day='',force=false){
+  if(busy)return;
+  if(dirty&&!force&&!window.confirm('保存していない変更を破棄して、最新の情報を読み込みますか？')){
+    if(data)E('date').value=data.date;return;
+  }
+  locking(true);message('読み込み中…');
+  rpc('getSchoolBroadcast',day,d=>receive(d,'load'));
+}
+for(const id of ['read','write'])E(id+'Tab').onclick=()=>{view=id;display();};
+E('date').onchange=()=>{if(validDate())load(E('date').value);else if(data)E('date').value=data.date;};
+E('today').onclick=()=>load();
+E('reload').onclick=()=>load(data?.date||'');E('retry').onclick=()=>load();
+E('inputForm').oninput=()=>{dirty=true;menuVisibility();E('inputState').textContent='まだ保存していません。';};
+E('inputForm').onsubmit=e=>{
+  e.preventDefault();if(busy||!data?.canWrite)return;
+  const payload={date:data.date,version:data.record.version};
+  for(const id of ['lunch','menu','balls','notice'])payload[id]=E(id).value;
+  locking(true);message('保存中…');rpc('saveSchoolBroadcast',payload,d=>receive(d,'save'));
+};
+E('large').onclick=()=>{
+  const big=E('readPanel').classList.toggle('large');
+  E('large').setAttribute('aria-pressed',String(big));E('large').textContent=big?'文字を元に戻す':'文字を大きく';
+};
+E('copy').onclick=async()=>{
+  if(!readText)return;
+  try{await navigator.clipboard.writeText(readText);message('原稿をコピーしました。');}
+  catch(error){
+    const selection=window.getSelection();const r=document.createRange();r.selectNodeContents(E('paper'));selection.removeAllRanges();selection.addRange(r);
+    message('原稿を選択しました。Ctrl+C またはコピー操作でコピーしてください。');
+  }
+};
+window.addEventListener('beforeunload',e=>{if(dirty){e.preventDefault();e.returnValue='';}});
+load('',true);
+</script></body></html>
