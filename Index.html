@@ -147,7 +147,7 @@ function renderCards(focusId='',direction=''){
     group.append(btn);
    }
    head.append(group);
-   const el=make('textarea');el.rows=4;el.maxLength=1000;el.value=card.text;el.setAttribute('aria-label',label+'の原稿');
+   const el=make('textarea');el.rows=4;el.maxLength=1500;el.value=card.text;el.setAttribute('aria-label',label+'の原稿');
    el.oninput=()=>{card.text=el.value;E('copy').disabled=!cards.some(c=>c.text.trim());};article.append(el);
    if(card.id===focusId&&!target)target=el;
   }else article.append(make('p',card.text));
@@ -240,7 +240,7 @@ E('cancelEdit').onclick=()=>{
 E('saveEdit').onclick=()=>{
  if(busy||!seeScript()||!editing()||scriptStale)return;
  const cards=draft.cards.map(c=>({id:c.id,text:c.text.trim()}));
- if(cards.some(c=>!c.text||c.text.length>1000)){message('各原稿に1000文字以内で内容を入れてください。',true);return;}
+ if(cards.some(c=>!c.text||c.text.length>1500)){message('各原稿に1500文字以内で内容を入れてください。',true);return;}
  locking(true);message('保存中…');
  rpc('saveBroadcastScript',{date:data.date,version:draft.version,cards},d=>receive(d,'edit'));
 };

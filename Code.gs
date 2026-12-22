@@ -4,11 +4,15 @@ const SB_OWNER_='SCHOOL_BROADCAST_OWNER';
 const SB_TZ_='Asia/Tokyo';
 const SB_RECORDS_='放送情報';
 const SB_MEMBERS_='利用者';
+const SB_SCRIPTS_='放送原稿';
+const SB_CATEGORIES_=['生徒会','給食','保体','生活','整美','文化','学習','その他'];
+const SB_MAX_CARDS_=24;
 const SB_HEADERS_={
   '放送情報':['日付','給食','献立','ボール貸し出し','その他の連絡','更新日時','版'],
-  '利用者':['学校メールアドレス','役割']
+  '利用者':['学校メールアドレス','役割'],
+  '放送原稿':['放送日','原稿データ','更新日時','版']
 };
-const SB_ROLE_={'生徒会':{write:true,read:false},'放送部':{write:false,read:true},'両方':{write:true,read:true}};
+const SB_ROLE_={'生徒会':{write:true,read:false},'原稿入力':{write:true,read:false},'放送部':{write:false,read:true},'両方':{write:true,read:true}};
 const SB_MAX_RECORDS_=4000;
 const SB_MAX_MEMBERS_=500;
 
@@ -40,6 +44,8 @@ function setupSchoolBroadcast(){
       if(name===SB_RECORDS_){
         tab.setColumnWidth(3,280);tab.setColumnWidth(5,340);
         tab.getRange('A:A').setNumberFormat('@');
+      }else if(name===SB_SCRIPTS_){
+        tab.setColumnWidth(2,420);tab.getRange('A:A').setNumberFormat('@');
       }else tab.setColumnWidth(1,300);
     });
     SpreadsheetApp.flush();
@@ -103,67 +109,139 @@ function sbRecord_(row,date){
   return {date,lunch:String(row[1]??''),menu:String(row[2]??''),balls:String(row[3]??''),
     notice:String(row[4]??''),updated:row[5] instanceof Date?Utilities.formatDate(row[5],SB_TZ_,'yyyy-MM-dd HH:mm'):String(row[5]??''),version:String(row[6]??'')};
 }
-function sbScript_(r){
-  const missing=[];
-  if(r.lunch!=='none'&&(r.lunch!=='menu'||!r.menu.trim()))missing.push('給食');
-  if(!['yes','no'].includes(r.balls))missing.push('ボール貸し出し');
-  const noticeLines=r.notice.trim()?r.notice.split(/\n\s*\n/).map(x=>x.trim()).filter(Boolean):[];
-  if(missing.length)return {ready:false,missing,lines:[],noticeLines};
-  const menu=r.menu.split(/\n+/).map(x=>x.trim()).filter(Boolean).join('、');
-  const lines=['給食と昼休みについてお知らせします。',
-    r.lunch==='none'?'今日は給食はありません。':'今日の給食は、'+menu+'です。',
-    r.balls==='yes'?'昼休みは、ボールの貸し出しを行います。':'昼休みのボールの貸し出しはありません。'];
-  lines.push(...noticeLines);
-  return {ready:true,missing:[],lines,noticeLines};
+// 旧「放送情報」は読み取り専用。新形式で最初に保存する際だけ、その日の旧データを引き継ぐ。
+function sbLegacyCards_(record){
+  const cards=[];
+  const add=(id,category,text)=>cards.push({id,category,text});
+  const menu=record.menu.split(/\n+/).map(x=>x.trim()).filter(Boolean).join('、');
+  if(record.lunch==='none')add('legacy-lunch','給食','今日は給食はありません。');
+  if(record.lunch==='menu'&&menu)add('legacy-lunch','給食','今日の給食は、'+menu+'です。');
+  if(['yes','no'].includes(record.balls))add('legacy-balls','保体',sbBalls_(record.balls));
+  if(record.notice.trim())add('legacy-notice','その他',record.notice.trim());
+  return cards;
 }
-function sbReply_(access,row,date){
-  const rec=sbRecord_(row,date);
+function sbBalls_(value){return value==='yes'?'本日の昼休みは、ボールの貸し出しを行います。':'本日の昼休みのボールの貸し出しはありません。';}
+function sbReadDay_(book,date){
+  const tab=book.getSheetByName(SB_SCRIPTS_);
+  let index=0,range=null,previous=null;
+  if(tab){
+    sbCheckHeader_(tab,SB_SCRIPTS_);
+    if(tab.getLastRow()-1>SB_MAX_RECORDS_)throw Error('原稿件数が上限を超えています。');
+    index=sbFind_(tab,date);
+    if(index){
+      range=tab.getRange(index,1,1,4);previous=range.getValues()[0];
+      const cards=JSON.parse(previous[1]);
+      if(!Array.isArray(cards)||cards.length>SB_MAX_CARDS_||cards.some(c=>!c||typeof c.id!=='string'||!SB_CATEGORIES_.includes(c.category)||typeof c.text!=='string')||
+         new Set(cards.map(c=>c.id)).size!==cards.length||!previous[3])throw Error('原稿データを確認してください。');
+      const updated=previous[2] instanceof Date?Utilities.formatDate(previous[2],SB_TZ_,'yyyy-MM-dd HH:mm'):String(previous[2]??'');
+      return {cards,updated,version:String(previous[3]),tab,range,previous};
+    }
+  }
+  const legacy=book.getSheetByName(SB_RECORDS_);
+  if(legacy){
+    const source=sbRecords_(book), row=sbFind_(source,date);
+    if(row){
+      const old=sbRecord_(source.getRange(row,1,1,7).getValues()[0],date);
+      return {cards:sbLegacyCards_(old),updated:old.updated,version:'legacy:'+old.version,tab,range,previous};
+    }
+  }
+  return {cards:[],updated:'',version:'',tab,range,previous};
+}
+function sbCardsReply_(access,date,state){
   return {ok:true,today:sbToday_(),date,role:access.label,canWrite:access.write,canRead:access.read,
-    record:access.write?rec:null,script:access.read?sbScript_(rec):null,updated:rec.updated};
+    script:access.read?{cards:state.cards.map(({id,category,text})=>({id,category,text})),version:state.version,updated:state.updated}:null};
 }
 function getSchoolBroadcast(date){
   try{
     const access=sbAccess_();if(access.error)return {ok:false,denied:true,error:access.error};
     const wanted=date||sbToday_();
     if(!sbDay_(wanted))return {ok:false,error:'日付を確認してください。'};
-    const tab=sbRecords_(access.book),index=sbFind_(tab,wanted);
-    return sbReply_(access,index?tab.getRange(index,1,1,7).getValues()[0]:null,wanted);
-  }catch(error){return {ok:false,error:'情報を取得できませんでした。再読み込みしても続く場合は、先生に連絡してください。'};}
+    return sbCardsReply_(access,wanted,access.read?sbReadDay_(access.book,wanted):null);
+  }catch(error){return {ok:false,error:'原稿を取得できませんでした。再読み込みしても続く場合は、先生に連絡してください。'};}
 }
-function sbInput_(change){
-  if(!change||!sbDay_(change.date)||typeof change.version!=='string'||
-    !['','menu','none'].includes(change.lunch)||!['','yes','no'].includes(change.balls))return null;
-  const txt=(x,max)=>typeof x==='string'&&x.trim().length<=max&&!/^[\s]*[=]/.test(x)?x.trim().replace(/\r\n?/g,'\n'):null;
-  const menu=txt(change.menu,400),notice=txt(change.notice,1000);
-  if(menu===null||notice===null)return null;
-  return {...change,menu:change.lunch==='none'?'':menu,notice};
+function sbText_(x,max){
+  if(typeof x!=='string'||x.length>max+20||/[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]/.test(x))return null;
+  const text=x.replace(/\r\n?/g,'\n').trim();
+  return text.length<=max?text:null;
 }
-function saveSchoolBroadcast(change){
+function sbCompose_(change){
+  const text=sbText_(change.text,1000);
+  if(text===null||!SB_CATEGORIES_.includes(change.category))return null;
+  if(change.category==='保体'){
+    if(!['yes','no'].includes(change.balls))return null;
+    return [sbBalls_(change.balls),text].filter(Boolean).join('\n\n');
+  }
+  if(change.category==='給食'){
+    if(!Number.isInteger(change.milk)||change.milk<0||change.milk>9999)return null;
+    const sentence=change.milk===0?'昨日の牛乳の残りはありませんでした。':'昨日の牛乳は、'+change.milk+'本残りました。';
+    return [sentence,text].filter(Boolean).join('\n\n');
+  }
+  return text||null;
+}
+function sbSaveDay_(book,date,state,cards){
+  const json=JSON.stringify(cards);
+  if(json.length>47000)return {ok:false,error:'原稿全体が長すぎるため保存できません。文章を短くしてください。'};
+  const tab=state.tab||book.insertSheet(SB_SCRIPTS_);
+  if(!tab.getLastRow()){
+    const header=SB_HEADERS_[SB_SCRIPTS_];
+    tab.getRange(1,1,1,header.length).setValues([header]).setFontWeight('bold').setBackground('#dceaf4');
+    tab.setFrozenRows(1);tab.setColumnWidth(2,420);tab.getRange('A:A').setNumberFormat('@');
+  }
+  if(!state.range&&tab.getLastRow()-1>=SB_MAX_RECORDS_)return {ok:false,error:'登録日数が上限に達しました。先生に連絡してください。'};
+  if(state.range&&state.range.getFormulas()[0].some(Boolean))return {ok:false,error:'管理用シートの数式は上書きできません。先生に連絡してください。'};
+  const dest=tab.getLastRow()+1;
+  if(!state.range&&dest>tab.getMaxRows())tab.insertRowsAfter(tab.getMaxRows(),1);
+  const range=state.range||tab.getRange(dest,1,1,4), dateTime=new Date(), version=Utilities.getUuid();
+  try{range.setValues([[date,json,dateTime,version]]);SpreadsheetApp.flush();}
+  catch(error){
+    try{if(state.previous)range.setValues([state.previous]);else range.clearContent();SpreadsheetApp.flush();}
+    catch(rollback){return {ok:false,stale:true,error:'保存状態を確認できません。最新の内容を確認してください。'};}
+    return {ok:false,error:'保存できませんでした。入力内容を残して、再試行してください。'};
+  }
+  return {ok:true,cards,updated:Utilities.formatDate(dateTime,SB_TZ_,'yyyy-MM-dd HH:mm'),version};
+}
+function sbMutate_(change,permission,apply){
   const lock=LockService.getScriptLock();let locked=false;
   try{
     lock.waitLock(15000);locked=true;
     const access=sbAccess_();
-    if(access.error||!access.write)return {ok:false,denied:!!access.error,error:'登録は、生徒会または担当教員の学校アカウントで行ってください。'};
-    const clean=sbInput_(change);
-    if(!clean)return {ok:false,error:'入力内容を確認してください。数式として始まる入力は登録できません。'};
-    const tab=sbRecords_(access.book), index=sbFind_(tab,clean.date);
-    const current=index?tab.getRange(index,1,1,7):null;
-    const previous=current?current.getValues()[0]:null;
-    if(sbRecord_(previous,clean.date).version!==clean.version)
-      return {ok:false,stale:true,error:'別の担当者がこの日の情報を更新しました。入力を控えてから、最新の内容を確認してください。'};
-    if(current&&current.getFormulas()[0].some(Boolean))return {ok:false,error:'管理用シートに数式があるため上書きできません。先生に連絡してください。'};
-    if(!current&&tab.getLastRow()-1>=SB_MAX_RECORDS_)return {ok:false,error:'登録件数の上限です。先生に連絡してください。'};
-    const dest=index||tab.getLastRow()+1;
-    if(dest>tab.getMaxRows())tab.insertRowsAfter(tab.getMaxRows(),1);
-    const range=current||tab.getRange(dest,1,1,7);
-    const row=[clean.date,clean.lunch,clean.menu,clean.balls,clean.notice,new Date(),Utilities.getUuid()];
-    try{range.setValues([row]);SpreadsheetApp.flush();}
-    catch(error){
-      try{if(previous)range.setValues([previous]);else range.clearContent();SpreadsheetApp.flush();}
-      catch(rollback){return {ok:false,stale:true,error:'保存状態を確認できません。最新の内容を確認してください。'};}
-      return {ok:false,error:'保存できませんでした。入力は画面に残っています。'};
-    }
-    return sbReply_(access,row,clean.date);
+    if(access.error||!access[permission])return {ok:false,denied:true,error:'この操作を行う権限がありません。'};
+    if(!change||!sbDay_(change.date))return {ok:false,error:'放送日を確認してください。'};
+    const state=sbReadDay_(access.book,change.date);
+    const changes=apply(state);
+    if(!changes.ok)return changes;
+    if(changes.noop)return sbCardsReply_(access,change.date,state);
+    const saved=sbSaveDay_(access.book,change.date,state,changes.cards);
+    return saved.ok?sbCardsReply_(access,change.date,saved):saved;
   }catch(error){return {ok:false,error:'保存できませんでした。時間をおいて再試行してください。'};}
   finally{if(locked)lock.releaseLock();}
+}
+function saveBroadcastSubmission(change){
+  return sbMutate_(change,'write',state=>{
+    const key=change.requestId;
+    if(typeof key!=='string'||!/^[a-z0-9-]{16,64}$/i.test(key))return {ok:false,error:'入力画面を開き直してから送信してください。'};
+    const id='card-'+key;
+    if(state.cards.some(c=>c.id===id))return {ok:true,noop:true};
+    const text=sbCompose_(change);
+    if(text===null)return {ok:false,error:'委員会・定型項目・原稿を確認してください。'};
+    if(state.cards.length>=SB_MAX_CARDS_)return {ok:false,error:'この日の原稿は24件までです。先生に確認してください。'};
+    return {ok:true,cards:[...state.cards,{id,category:change.category,text}]};
+  });
+}
+function saveBroadcastScript(change){
+  return sbMutate_(change,'read',state=>{
+    if(typeof change.version!=='string'||change.version!==state.version)
+      return {ok:false,stale:true,error:'別の原稿が届いたか編集されました。下書きを控え、最新を確認してから保存してください。'};
+    if(!Array.isArray(change.cards)||change.cards.length!==state.cards.length)
+      return {ok:false,error:'原稿が一致しません。最新の内容を確認してください。'};
+    const known=new Map(state.cards.map(c=>[c.id,c])), cards=[];
+    for(const edit of change.cards){
+      const c=edit&&known.get(edit.id), text=edit&&sbText_(edit.text,1500);
+      if(!c||!text)return {ok:false,error:'原稿が空欄か、内容を確認できません。'};
+      known.delete(c.id);cards.push({...c,text});
+    }
+    if(cards.every((c,i)=>c.id===state.cards[i].id&&c.text===state.cards[i].text))
+      return {ok:true,noop:true};
+    return {ok:true,cards};
+  });
 }
